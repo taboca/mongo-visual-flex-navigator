@@ -1,0 +1,11 @@
+{
+  "mongo": {
+    "url": "mongodb://lorem:ipsum@example.com:27017/loremDB?authSource=admin&directConnection=true",
+    "user": "lorem",
+    "password": "ipsum",
+    "database": "loremDB"
+  },
+  "ui": {
+    "defaultLimit": 10
+  }
+}
