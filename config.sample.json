@@ -1,10 +1,22 @@
 {
-  "mongo": {
-    "url": "mongodb://lorem:ipsum@example.com:27017/loremDB?authSource=admin&directConnection=true",
-    "user": "lorem",
-    "password": "ipsum",
-    "database": "loremDB"
-  },
+  "mongo": [
+    {
+      "name": "remote",
+      "label": "Example Cloud",
+      "url": "mongodb://lorem:ipsum@example.com:27017/loremDB?authSource=admin&directConnection=true",
+      "user": "lorem",
+      "password": "ipsum",
+      "database": "loremDB"
+    },
+    {
+      "name": "local",
+      "label": "Localhost",
+      "url": "mongodb://root:examplepassword@127.0.0.1:27017/loremDB?authSource=admin&directConnection=true",
+      "user": "root",
+      "password": "examplepassword",
+      "database": "loremDB"
+    }
+  ],
   "ui": {
     "defaultLimit": 10
   }

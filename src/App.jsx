@@ -5,12 +5,26 @@ import { mockCollections } from "./data/mockCollections";
 const colorBand = ["#d2a93a", "#1a6a46", "#2f3e60", "#6a5330"];
 
 export default function App() {
+  const configuredConnections = Array.isArray(config.mongo)
+    ? config.mongo
+    : config.mongo
+    ? [config.mongo]
+    : [];
+  const defaultConnection = {
+    name: "local",
+    label: "Localhost",
+    url: "mongodb://root:examplepassword@127.0.0.1:27017",
+    user: "root",
+    password: "examplepassword",
+    database: "admin"
+  };
+  const connectionOptions = configuredConnections.length ? configuredConnections : [defaultConnection];
+  const fallbackConnection = connectionOptions[0];
   const fallbackCollection = mockCollections[0];
   const [selectedName, setSelectedName] = useState(fallbackCollection.name);
-  const [connectionUrl, setConnectionUrl] = useState(
-    config.mongo?.url || "mongodb://root:examplepassword@127.0.0.1:27017"
-  );
-  const [saveState, setSaveState] = useState("idle"); // idle | saving | saved | error
+  const [activeConnectionName, setActiveConnectionName] = useState(fallbackConnection.name);
+  const [connectionState, setConnectionState] = useState("idle"); // idle | saving | saved | error
+  const [connectionOpen, setConnectionOpen] = useState(false);
   const [useMock, setUseMock] = useState(false);
   const [collections, setCollections] = useState(mockCollections);
   const [items, setItems] = useState(fallbackCollection.items);
@@ -24,7 +38,14 @@ export default function App() {
   const [cartAction, setCartAction] = useState("view"); // view | delete
   const [cartResult, setCartResult] = useState(null);
   const [cartState, setCartState] = useState("idle"); // idle | running | error | done
-  const connection = config.mongo || {};
+  const [debugOpen, setDebugOpen] = useState(false);
+  const activeConnection = useMemo(() => {
+    return (
+      connectionOptions.find((entry) => entry.name === activeConnectionName) ||
+      connectionOptions[0] ||
+      fallbackConnection
+    );
+  }, [activeConnectionName, connectionOptions, fallbackConnection]);
   const limit = config.ui?.defaultLimit ?? 10;
 
   const selectedCollection = useMemo(() => {
@@ -41,28 +62,27 @@ export default function App() {
     setCartState("idle");
   }, [selectedName, useMock]);
 
-  const handleSaveConnection = async () => {
-    setSaveState("saving");
+  const handleSelectConnection = async (name) => {
+    setConnectionState("saving");
     try {
       const res = await fetch("/api/connection", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          url: connectionUrl,
-          user: connection.user,
-          password: connection.password,
-          database: connection.database
-        })
+        body: JSON.stringify({ name })
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      setSaveState("saved");
+      setConnectionState("saved");
+      setActiveConnectionName(name);
+      setUseMock(false);
+      setConnectionOpen(false);
+      fetchCollections();
       setLastError(null);
-      setTimeout(() => setSaveState("idle"), 1400);
+      setTimeout(() => setConnectionState("idle"), 1400);
     } catch (err) {
       console.error(err);
-      setSaveState("error");
+      setConnectionState("error");
       setLastError(err.message);
-      setTimeout(() => setSaveState("idle"), 1800);
+      setTimeout(() => setConnectionState("idle"), 1800);
     }
   };
 
@@ -150,9 +170,16 @@ export default function App() {
   };
 
   useEffect(() => {
+    if (useMock) {
+      setCollections(mockCollections);
+      setSelectedName(mockCollections[0].name);
+      setFields(mockCollections[0].fields);
+      setItems(mockCollections[0].items.slice(0, limit));
+      return;
+    }
     fetchCollections();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [activeConnectionName, useMock]);
 
   useEffect(() => {
     fetchCollectionItems(selectedCollection.name);
@@ -219,45 +246,120 @@ export default function App() {
             <div className="title">Mongo switcher</div>
           </div>
         </div>
-        <div className="connection-pillset editable">
-          <label className="pill editable-pill">
-            <span>url</span>
-            <input
-              value={connectionUrl}
-              onChange={(e) => setConnectionUrl(e.target.value)}
-              spellCheck={false}
-            />
-          </label>
-          <span className="pill">
-            user <strong>{connection.user || "root"}</strong>
-          </span>
-          <span className="pill">
-            pass <strong>{connection.password || "examplepassword"}</strong>
-          </span>
-          <span className="pill">
-            db <strong>{connection.database || "admin"}</strong>
-          </span>
+        <div className="connection-toolbar">
           <button
             type="button"
-            className="save-btn"
-            onClick={handleSaveConnection}
-            disabled={saveState === "saving"}
+            className="toolbar-pill"
+            onClick={() => setConnectionOpen((prev) => !prev)}
+            aria-expanded={connectionOpen}
           >
-            {saveState === "saving"
-              ? "Saving..."
-              : saveState === "saved"
-              ? "Saved"
-              : saveState === "error"
-              ? "Retry"
-              : "Save"}
+            <span className="pill mini muted">{connectionState}</span>
+            <span className="pill mini">{useMock ? "Mock" : "Live"}</span>
+            <span className="pill mini">
+              Active: <strong>{activeConnection.label || activeConnection.name}</strong>
+            </span>
+            <span className="chevron">{connectionOpen ? "▴" : "▾"}</span>
           </button>
+          {connectionOpen && (
+            <div className="connection-panel floating">
+              <div className="connection-panel__header">
+                <div className="eyebrow">Connections</div>
+                <div className="connection-state">
+                  Active: <strong>{activeConnection.label || activeConnection.name}</strong>
+                  <span className="pill mini muted">State: {connectionState}</span>
+                </div>
+              </div>
+              <div className="connection-options">
+                {connectionOptions.map((entry) => (
+                  <label
+                    key={entry.name}
+                    className={`connection-card ${
+                      activeConnection.name === entry.name ? "active" : ""
+                    }`}
+                  >
+                    <input
+                      type="radio"
+                      name="connection"
+                      value={entry.name}
+                      checked={activeConnection.name === entry.name}
+                      onChange={() => handleSelectConnection(entry.name)}
+                    />
+                    <div className="connection-card__title">{entry.label || entry.name}</div>
+                    <div className="connection-card__meta mono">{entry.url}</div>
+                    <div className="connection-card__meta">
+                      user <strong>{entry.user || "root"}</strong> · db{" "}
+                      <strong>{entry.database || "admin"}</strong>
+                    </div>
+                  </label>
+                ))}
+              </div>
+              <div className="connection-actions">
+                <button
+                  type="button"
+                  className={`save-btn ${useMock ? "ghost" : ""}`}
+                  onClick={() => setUseMock((prev) => !prev)}
+                >
+                  {useMock ? "Using mock" : "Use mock"}
+                </button>
+                <button type="button" className="save-btn ghost" onClick={() => setConnectionOpen(false)}>
+                  Collapse
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+        <div className="debug-toolbar">
           <button
             type="button"
-            className={`save-btn ${useMock ? "ghost" : ""}`}
-            onClick={() => setUseMock((prev) => !prev)}
+            className="toolbar-pill"
+            onClick={() => setDebugOpen((prev) => !prev)}
+            aria-expanded={debugOpen}
           >
-            {useMock ? "Using mock" : "Use mock"}
+            <span className="pill mini muted">Debug</span>
+            <span className="pill mini">
+              {useMock ? "mock" : "live"} · load {loadState} · sel {selectedCollection.name} · coll{" "}
+              {collections.length} · items {items.length}
+            </span>
+            <span className="chevron">{debugOpen ? "▴" : "▾"}</span>
           </button>
+          {debugOpen && (
+            <div className="debug-panel floating">
+              <div className="debug-grid">
+                <div className="debug-row">
+                  <span className="debug-key">Mode</span>
+                  <span className="debug-value">{useMock ? "mock" : "live"}</span>
+                </div>
+                <div className="debug-row">
+                  <span className="debug-key">Load state</span>
+                  <span className="debug-value">{loadState}</span>
+                </div>
+                <div className="debug-row">
+                  <span className="debug-key">Collections</span>
+                  <span className="debug-value">{collections.length}</span>
+                </div>
+                <div className="debug-row">
+                  <span className="debug-key">Selected</span>
+                  <span className="debug-value">{selectedCollection.name}</span>
+                </div>
+                <div className="debug-row">
+                  <span className="debug-key">Items shown</span>
+                  <span className="debug-value">{items.length}</span>
+                </div>
+                <div className="debug-row">
+                  <span className="debug-key">Connection</span>
+                  <span className="debug-value">{activeConnection.name}</span>
+                </div>
+                <div className="debug-row">
+                  <span className="debug-key">URL</span>
+                  <span className="debug-value mono">{activeConnection.url}</span>
+                </div>
+                <div className="debug-row">
+                  <span className="debug-key">Last error</span>
+                  <span className="debug-value mono">{lastError || "none"}</span>
+                </div>
+              </div>
+            </div>
+          )}
         </div>
       </header>
 
@@ -291,6 +393,53 @@ export default function App() {
             ))}
           </div>
         </aside>
+
+        <section className="panel items-panel">
+          <div className="panel-header">
+            <div>
+              <div className="eyebrow">Items</div>
+              <div className="panel-title">
+                Showing first {Math.min(limit, items.length)} of {items.length}
+              </div>
+            </div>
+          </div>
+          <div className="items-grid">
+            {items.slice(0, limit).map((item) => (
+              <article
+                className="item-card"
+                key={(item._id || item.id || Math.random()).toString()}
+              >
+                {(() => {
+                  const itemId = item._id || item.id || "unknown";
+                  const inCart = cart.includes(itemId);
+                  return (
+                    <div className="item-card__header">
+                      <div className="item-id">
+                        {String(itemId).slice(0, 8)}
+                        <span className="item-id-tail">{String(itemId).slice(8, 16)}</span>
+                      </div>
+                      <button
+                        type="button"
+                        className={`pill mini ${inCart ? "active" : ""}`}
+                        onClick={() => toggleCartItem(itemId)}
+                      >
+                        {inCart ? "Remove" : "Add"}
+                      </button>
+                    </div>
+                  );
+                })()}
+                {Object.entries(item).map(([key, value]) => (
+                  <div className="item-row" key={key}>
+                    <div className="item-key">{key}</div>
+                    <div className="item-value">
+                      {typeof value === "string" ? value : JSON.stringify(value)}
+                    </div>
+                  </div>
+                ))}
+              </article>
+            ))}
+          </div>
+        </section>
 
         <section className="panel fields-panel">
           <div className="panel-header">
@@ -410,91 +559,6 @@ export default function App() {
           </div>
         </section>
 
-        <section className="panel items-panel">
-          <div className="panel-header">
-            <div>
-              <div className="eyebrow">Items</div>
-              <div className="panel-title">
-                Showing first {Math.min(limit, items.length)} of {items.length}
-              </div>
-            </div>
-          </div>
-          <div className="items-grid">
-            {items.slice(0, limit).map((item) => (
-              <article
-                className="item-card"
-                key={(item._id || item.id || Math.random()).toString()}
-              >
-                {(() => {
-                  const itemId = item._id || item.id || "unknown";
-                  const inCart = cart.includes(itemId);
-                  return (
-                    <div className="item-card__header">
-                      <div className="item-id">
-                        {String(itemId).slice(0, 8)}
-                        <span className="item-id-tail">{String(itemId).slice(8, 16)}</span>
-                      </div>
-                      <button
-                        type="button"
-                        className={`pill mini ${inCart ? "active" : ""}`}
-                        onClick={() => toggleCartItem(itemId)}
-                      >
-                        {inCart ? "Remove" : "Add"}
-                      </button>
-                    </div>
-                  );
-                })()}
-                {Object.entries(item).map(([key, value]) => (
-                  <div className="item-row" key={key}>
-                    <div className="item-key">{key}</div>
-                    <div className="item-value">
-                      {typeof value === "string" ? value : JSON.stringify(value)}
-                    </div>
-                  </div>
-                ))}
-              </article>
-            ))}
-          </div>
-        </section>
-
-        <section className="panel debug-panel">
-          <div className="panel-header">
-            <div>
-              <div className="eyebrow">Debug</div>
-              <div className="panel-title">Connection + Data</div>
-            </div>
-          </div>
-          <div className="debug-grid">
-            <div className="debug-row">
-              <span className="debug-key">Mode</span>
-              <span className="debug-value">{useMock ? "mock" : "live"}</span>
-            </div>
-            <div className="debug-row">
-              <span className="debug-key">Load state</span>
-              <span className="debug-value">{loadState}</span>
-            </div>
-            <div className="debug-row">
-              <span className="debug-key">Collections</span>
-              <span className="debug-value">{collections.length}</span>
-            </div>
-            <div className="debug-row">
-              <span className="debug-key">Selected</span>
-              <span className="debug-value">{selectedCollection.name}</span>
-            </div>
-            <div className="debug-row">
-              <span className="debug-key">Items shown</span>
-              <span className="debug-value">{items.length}</span>
-            </div>
-            <div className="debug-row">
-              <span className="debug-key">URL</span>
-              <span className="debug-value mono">{connectionUrl}</span>
-            </div>
-            <div className="debug-row">
-              <span className="debug-key">Last error</span>
-              <span className="debug-value mono">{lastError || "none"}</span>
-            </div>
-          </div>
-        </section>
       </main>
     </div>
   );

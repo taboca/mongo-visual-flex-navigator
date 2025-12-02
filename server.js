@@ -13,30 +13,36 @@ const configPath = path.join(__dirname, "config.json");
 
 let cachedConfig = loadConfig();
 let cachedClient = null;
+let activeMongo = selectMongoFromConfig(cachedConfig);
 
 app.use(express.json());
 app.use(express.static(distPath));
 
-app.post("/api/connection", (req, res) => {
-  const { url, user, password, database } = req.body || {};
-  // Note: not writing to disk; this just updates runtime overrides.
-  cachedConfig = {
-    ...cachedConfig,
-    mongo: {
-      ...cachedConfig.mongo,
-      url: url || cachedConfig.mongo?.url,
-      user: user || cachedConfig.mongo?.user,
-      password: password || cachedConfig.mongo?.password,
-      database: database || cachedConfig.mongo?.database
-    }
-  };
+app.post("/api/connection", async (req, res) => {
+  const { name } = req.body || {};
+  const next = selectMongoFromConfig(cachedConfig, name);
+  if (!next) {
+    return res.status(400).json({ ok: false, error: "No mongo connections configured" });
+  }
+  if (!activeMongo || activeMongo.name !== next.name || activeMongo.url !== next.url) {
+    await resetClient();
+    activeMongo = next;
+  }
   // eslint-disable-next-line no-console
-  console.log("[connection] update request", { url, user, database });
-  res.json({ ok: true, url, user, database, savedAt: new Date().toISOString() });
+  console.log("[connection] activate request", { name: next.name, url: next.url });
+  res.json({
+    ok: true,
+    name: next.name,
+    label: next.label,
+    url: next.url,
+    user: next.user,
+    database: next.database,
+    savedAt: new Date().toISOString()
+  });
 });
 
 app.get("/api/health", (req, res) => {
-  res.json({ ok: true, mongoUrl: cachedConfig.mongo?.url });
+  res.json({ ok: true, mongoUrl: activeMongo?.url, connection: activeMongo?.name });
 });
 
 app.get("/api/collections", async (req, res) => {
@@ -123,34 +129,70 @@ app.listen(port, () => {
 function loadConfig() {
   try {
     const raw = fs.readFileSync(configPath, "utf-8");
-    return JSON.parse(raw);
+    const parsed = JSON.parse(raw);
+    if (!mongoListFromConfig(parsed).length) {
+      // Invalid or missing mongo config; fall back entirely to env defaults rather than trusting file data.
+      return defaultConfig();
+    }
+    return parsed;
   } catch (err) {
     // eslint-disable-next-line no-console
     console.warn("Failed to read config.json, using defaults", err);
-    return {
-      mongo: {
+    return defaultConfig();
+  }
+}
+
+function defaultConfig() {
+  return {
+    mongo: [
+      {
+        name: "fallback",
+        label: "Env default",
         url: process.env.MONGO_URL || "mongodb://root:examplepassword@127.0.0.1:27017",
         user: process.env.MONGO_USER || "root",
         password: process.env.MONGO_PASSWORD || "examplepassword",
         database: process.env.MONGO_DB || "admin"
-      },
-      ui: {
-        defaultLimit: 10
       }
-    };
+    ],
+    ui: {
+      defaultLimit: 10
+    }
+  };
+}
+
+function mongoListFromConfig(config) {
+  const { mongo } = config || {};
+  if (Array.isArray(mongo)) return mongo;
+  if (mongo && typeof mongo === "object") return [mongo];
+  return [];
+}
+
+function selectMongoFromConfig(config, name) {
+  const list = mongoListFromConfig(config);
+  if (!list.length) return null;
+  if (name) {
+    const found = list.find((entry) => entry.name === name);
+    if (found) return found;
+  }
+  return list[0];
+}
+
+async function resetClient() {
+  if (cachedClient) {
+    await cachedClient.close();
+    cachedClient = null;
   }
 }
 
 async function getDb() {
+  if (!activeMongo?.url) {
+    throw new Error("Mongo URL missing");
+  }
   if (!cachedClient) {
-    const url = cachedConfig.mongo?.url;
-    if (!url) {
-      throw new Error("Mongo URL missing");
-    }
-    cachedClient = new MongoClient(url, { serverSelectionTimeoutMS: 2000 });
+    cachedClient = new MongoClient(activeMongo.url, { serverSelectionTimeoutMS: 2000 });
     await cachedClient.connect();
   }
-  const dbName = cachedConfig.mongo?.database || "admin";
+  const dbName = activeMongo.database || "admin";
   return cachedClient.db(dbName);
 }
 
