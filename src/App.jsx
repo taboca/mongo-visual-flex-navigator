@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
 import config from "../config.json";
-import { mockCollections } from "./data/mockCollections";
 
 const colorBand = ["#d2a93a", "#1a6a46", "#2f3e60", "#6a5330"];
 
@@ -16,19 +15,18 @@ export default function App() {
     url: "mongodb://root:examplepassword@127.0.0.1:27017",
     user: "root",
     password: "examplepassword",
-    database: "admin"
+    database: "weplexDB"
   };
   const connectionOptions = configuredConnections.length ? configuredConnections : [defaultConnection];
-  const fallbackConnection = connectionOptions[0];
-  const fallbackCollection = mockCollections[0];
-  const [selectedName, setSelectedName] = useState(fallbackCollection.name);
+  const localPreferred = connectionOptions.find((entry) => entry.name === "local");
+  const fallbackConnection = localPreferred || connectionOptions[0];
+  const [selectedName, setSelectedName] = useState(null);
   const [activeConnectionName, setActiveConnectionName] = useState(fallbackConnection.name);
   const [connectionState, setConnectionState] = useState("idle"); // idle | saving | saved | error
   const [connectionOpen, setConnectionOpen] = useState(false);
-  const [useMock, setUseMock] = useState(false);
-  const [collections, setCollections] = useState(mockCollections);
-  const [items, setItems] = useState(fallbackCollection.items);
-  const [fields, setFields] = useState(fallbackCollection.fields);
+  const [collections, setCollections] = useState([]);
+  const [items, setItems] = useState([]);
+  const [fields, setFields] = useState([]);
   const [loadState, setLoadState] = useState("idle"); // idle | loading | error
   const [lastError, setLastError] = useState(null);
   const [commandText, setCommandText] = useState('{\n  "ping": 1\n}');
@@ -52,7 +50,7 @@ export default function App() {
     return (
       collections.find((collection) => collection.name === selectedName) ||
       collections[0] ||
-      fallbackCollection
+      null
     );
   }, [selectedName, collections]);
 
@@ -60,7 +58,7 @@ export default function App() {
     setCart([]);
     setCartResult(null);
     setCartState("idle");
-  }, [selectedName, useMock]);
+  }, [selectedName]);
 
   const handleSelectConnection = async (name) => {
     setConnectionState("saving");
@@ -73,7 +71,6 @@ export default function App() {
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       setConnectionState("saved");
       setActiveConnectionName(name);
-      setUseMock(false);
       setConnectionOpen(false);
       fetchCollections();
       setLastError(null);
@@ -99,31 +96,24 @@ export default function App() {
         fields: [],
         items: []
       }));
-      if (!mapped.length) throw new Error("No collections");
+      if (!mapped.length) throw new Error("No collections found");
       setCollections(mapped);
-      setSelectedName(mapped[0].name);
-      setUseMock(false);
+      setSelectedName(mapped[0]?.name || null);
       setLoadState("idle");
       setLastError(null);
     } catch (err) {
-      console.error("Falling back to mock", err);
+      console.error(err);
       setLastError(err.message);
-      setCollections(mockCollections);
-      setSelectedName(mockCollections[0].name);
-      setUseMock(true);
+      setCollections([]);
+      setSelectedName(null);
       setLoadState("error");
-      setFields(mockCollections[0].fields);
-      setItems(mockCollections[0].items.slice(0, limit));
+      setFields([]);
+      setItems([]);
     }
   };
 
   const fetchCollectionItems = async (name) => {
-    if (useMock) {
-      const local = mockCollections.find((c) => c.name === name) || mockCollections[0];
-      setFields(local.fields);
-      setItems(local.items.slice(0, limit));
-      return;
-    }
+    if (!name) return;
     setLoadState("loading");
     try {
       const res = await fetch(`/api/collections/${encodeURIComponent(name)}?limit=${limit}`);
@@ -170,21 +160,14 @@ export default function App() {
   };
 
   useEffect(() => {
-    if (useMock) {
-      setCollections(mockCollections);
-      setSelectedName(mockCollections[0].name);
-      setFields(mockCollections[0].fields);
-      setItems(mockCollections[0].items.slice(0, limit));
-      return;
-    }
     fetchCollections();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeConnectionName, useMock]);
+  }, [activeConnectionName]);
 
   useEffect(() => {
-    fetchCollectionItems(selectedCollection.name);
+    fetchCollectionItems(selectedCollection?.name);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedCollection.name, useMock]);
+  }, [selectedCollection?.name]);
 
   const toggleCartItem = (id) => {
     setCart((prev) => {
@@ -201,16 +184,9 @@ export default function App() {
       setCartState("error");
       return;
     }
-    if (useMock) {
-      const local =
-        mockCollections.find((c) => c.name === selectedCollection.name) || mockCollections[0];
-      if (cartAction === "delete") {
-        setCartResult({ ok: true, deletedCount: cart.length, mode: "mock" });
-      } else {
-        const filtered = (local.items || []).filter((item) => cart.includes(item._id));
-        setCartResult({ ok: true, items: filtered, mode: "mock" });
-      }
-      setCartState("done");
+    if (!selectedCollection?.name) {
+      setCartResult({ error: "No collection selected" });
+      setCartState("error");
       return;
     }
     setCartState("running");
@@ -249,17 +225,17 @@ export default function App() {
         <div className="connection-toolbar">
           <button
             type="button"
-            className="toolbar-pill"
-            onClick={() => setConnectionOpen((prev) => !prev)}
-            aria-expanded={connectionOpen}
-          >
-            <span className="pill mini muted">{connectionState}</span>
-            <span className="pill mini">{useMock ? "Mock" : "Live"}</span>
-            <span className="pill mini">
-              Active: <strong>{activeConnection.label || activeConnection.name}</strong>
-            </span>
-            <span className="chevron">{connectionOpen ? "▴" : "▾"}</span>
-          </button>
+          className="toolbar-pill"
+          onClick={() => setConnectionOpen((prev) => !prev)}
+          aria-expanded={connectionOpen}
+        >
+          <span className="pill mini muted">{connectionState}</span>
+          <span className="pill mini">Live</span>
+          <span className="pill mini">
+            Active: <strong>{activeConnection.label || activeConnection.name}</strong>
+          </span>
+          <span className="chevron">{connectionOpen ? "▴" : "▾"}</span>
+        </button>
           {connectionOpen && (
             <div className="connection-panel floating">
               <div className="connection-panel__header">
@@ -294,13 +270,6 @@ export default function App() {
                 ))}
               </div>
               <div className="connection-actions">
-                <button
-                  type="button"
-                  className={`save-btn ${useMock ? "ghost" : ""}`}
-                  onClick={() => setUseMock((prev) => !prev)}
-                >
-                  {useMock ? "Using mock" : "Use mock"}
-                </button>
                 <button type="button" className="save-btn ghost" onClick={() => setConnectionOpen(false)}>
                   Collapse
                 </button>
@@ -317,8 +286,8 @@ export default function App() {
           >
             <span className="pill mini muted">Debug</span>
             <span className="pill mini">
-              {useMock ? "mock" : "live"} · load {loadState} · sel {selectedCollection.name} · coll{" "}
-              {collections.length} · items {items.length}
+              live · load {loadState} · sel {selectedCollection?.name || "none"} · coll {collections.length} ·
+              items {items.length}
             </span>
             <span className="chevron">{debugOpen ? "▴" : "▾"}</span>
           </button>
@@ -327,7 +296,7 @@ export default function App() {
               <div className="debug-grid">
                 <div className="debug-row">
                   <span className="debug-key">Mode</span>
-                  <span className="debug-value">{useMock ? "mock" : "live"}</span>
+                  <span className="debug-value">live</span>
                 </div>
                 <div className="debug-row">
                   <span className="debug-key">Load state</span>
@@ -339,7 +308,7 @@ export default function App() {
                 </div>
                 <div className="debug-row">
                   <span className="debug-key">Selected</span>
-                  <span className="debug-value">{selectedCollection.name}</span>
+                  <span className="debug-value">{selectedCollection?.name || "none"}</span>
                 </div>
                 <div className="debug-row">
                   <span className="debug-key">Items shown</span>
@@ -368,17 +337,24 @@ export default function App() {
           <div className="sidebar-header">
             <div className="eyebrow">Collections</div>
             <div className="sidebar-title">
-              Tables {useMock ? "(mock)" : "(live)"}
+              Tables (live)
               {loadState === "loading" && " · loading"}
             </div>
           </div>
           <div className="sidebar-list">
+            {!collections.length && (
+              <div className="helper-text">
+                {loadState === "error"
+                  ? `Unable to load collections${lastError ? `: ${lastError}` : ""}`
+                  : "No collections found."}
+              </div>
+            )}
             {collections.map((collection, index) => (
               <button
                 key={collection.name}
                 type="button"
                 className={`sidebar-card ${
-                  selectedCollection.name === collection.name ? "active" : ""
+                  selectedCollection?.name === collection.name ? "active" : ""
                 }`}
                 style={{
                   background: `linear-gradient(145deg, ${
@@ -404,6 +380,15 @@ export default function App() {
             </div>
           </div>
           <div className="items-grid">
+            {!items.length && (
+              <div className="helper-text">
+                {loadState === "loading"
+                  ? "Loading items..."
+                  : selectedCollection
+                  ? "No items found in this collection."
+                  : "Select a collection to view items."}
+              </div>
+            )}
             {items.slice(0, limit).map((item) => (
               <article
                 className="item-card"
@@ -445,11 +430,16 @@ export default function App() {
           <div className="panel-header">
             <div>
               <div className="eyebrow">Fields</div>
-              <div className="panel-title">{selectedCollection.label}</div>
+              <div className="panel-title">{selectedCollection?.label || "No collection selected"}</div>
             </div>
             <div className="badge">{fields.length}</div>
           </div>
           <div className="fields-list">
+            {!fields.length && (
+              <div className="helper-text">
+                {selectedCollection ? "No fields detected for this collection yet." : "Pick a collection to view fields."}
+              </div>
+            )}
             {fields.map((field) => (
               <div className="field-row" key={field.name}>
                 <div className="field-name">{field.name}</div>

@@ -151,7 +151,7 @@ function defaultConfig() {
         url: process.env.MONGO_URL || "mongodb://root:examplepassword@127.0.0.1:27017",
         user: process.env.MONGO_USER || "root",
         password: process.env.MONGO_PASSWORD || "examplepassword",
-        database: process.env.MONGO_DB || "admin"
+        database: process.env.MONGO_DB || "weplexDB"
       }
     ],
     ui: {

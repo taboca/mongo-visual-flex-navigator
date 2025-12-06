@@ -35,6 +35,16 @@ Prod-style single process:
 - `npm run build && npm run start`
 - App + API served together on `http://localhost:4173`
 
+### Updating the UI? Rebuild Vite
+The express server serves the built assets from `dist/`. If you change the React code and are running `node server.js`, rebuild before reloading:
+
+```bash
+npm run build
+node server.js
+```
+
+During development, prefer the dev/preview commands above, which hot-reload changes automatically.
+
 ## License
 
 MIT License Copyright (c) 2025 Marcio S. Galli
